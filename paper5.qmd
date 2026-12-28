@@ -1,0 +1,1178 @@
+---
+title: " GU4710 - Principles of Quantitative Political Research  \n2026 Fall \nPaper 5"
+subtitle: "How Socioeconomic Factors, Perceived Job Security, and Perceived Job Mobility Impact Job Satisfaction and Expected Job Search"
+author: "Sofia Zenzola"
+format:
+  html: default
+  pdf: default
+---
+
+```{css, echo=FALSE}
+/* Shrink the font size of R console outputs (like regression summaries) */
+pre:not(.sourceCode) {
+  font-size: 11px; /* Adjust as needed */
+  line-height: 1.2;
+}
+
+/* Optional: Shrink the font of the code chunks too */
+pre.sourceCode {
+  font-size: 12px;
+}
+```
+
+
+```{r setup, include=FALSE}
+# formatting options and packages for Rmarkdown
+knitr::opts_chunk$set(echo = TRUE, 
+                      warning = FALSE,
+                      error = FALSE, 
+                      message = FALSE, 
+                      tidy.opts=list(width.cutoff=60),
+                      tidy = TRUE,
+                      fig.align='center', fig.width = 5.0, fig.height = 3) #just for the outline
+
+old <- options(pillar.sigfig = 6) # shows 6 digits in tibbles
+#
+# install whatever package you have not already installed by deleting "#" and editing this list
+# install.packages(c("formatR", "tidyverse", "dplyr", "haven", "gmodels", "moments", "ggplot2"))
+# install.packages('gssr', repos = c('https://kjhealy.r-universe.dev','https://cloud.r-project.org')) 
+                 
+# packages to keep everytime you use R
+library(formatR)                # allows to format R code
+library(tidyverse)              # allows for Tidy Verse data-cleaning commands
+library(dplyr)                  # allows to look at subgroup values
+
+# Packages for this paper
+library(haven)                  # package allows R to read Stata datasets ("read_dta" command)
+library(gmodels)                # package that produces nice crosstables
+library(moments)                # package that allows to get standardized coefficients
+library(ggplot2)                # package for graphs
+
+library(gssr)       
+#library(gssrdoc)                           
+
+
+# Set-up
+rm(list = ls(all = TRUE))       #remove all previous objects 
+
+# Helpers for writing results from model objects instead of typing coefficients
+fmt_num <- function(x, digits = 3) {
+  x <- unname(as.numeric(x))
+  # A value that rounds to 0.000 should not keep a minus sign.
+  x[abs(x) < 0.5 * 10^(-digits)] <- 0
+  formatC(x, format = "f", digits = digits)
+}
+
+bhat <- function(model, term) unname(coef(model)[[term]])
+
+t_of <- function(model, term) unname(coef(summary(model))[term, "t value"])
+
+p_of <- function(model, term) unname(coef(summary(model))[term, "Pr(>|t|)"])
+
+signed_term <- function(model, term) {
+  val <- bhat(model, term)
+  paste(if (val < 0) "-" else "+", fmt_num(abs(val)))
+}
+
+fitted_eq <- function(model) {
+  b <- coef(model)
+  b <- b[!is.na(b)]
+  pieces <- fmt_num(b[[1]])
+  for (nm in names(b)[-1]) {
+    pieces <- paste(pieces, signed_term(model, nm), nm)
+  }
+  pieces
+}
+
+fmt_p <- function(p) {
+  p <- unname(p)
+  if (p < 0.001) "< 0.001" else paste0("= ", formatC(p, format = "f", digits = 3))
+}
+
+direction <- function(model, term, positive, negative) {
+  if (bhat(model, term) > 0) positive else negative
+}
+
+r2_of <- function(model) summary(model)$r.squared
+
+sig_txt <- function(model, term) {
+  t <- t_of(model, term)
+  verdict <- if (abs(t) > 1.96) {
+    "We reject the null at the 0.05 level, because the absolute t is larger than the critical value of about 1.96."
+  } else {
+    "We do not reject the null at the 0.05 level, because the absolute t is smaller than the critical value of about 1.96."
+  }
+  paste0("t = ", fmt_num(t), " (p ", fmt_p(p_of(model, term)), "). ", verdict)
+}
+
+std_partial <- function(model, term, xname, yname = "trynewjb_3cat", data = gss_mod) {
+  bhat(model, term) * sd(data[[xname]]) / sd(data[[yname]])
+}
+
+signed_num <- function(x) {
+  x <- unname(as.numeric(x))
+  paste0(if (x < 0) "-" else "+", fmt_num(abs(x)))
+}
+
+r_of <- function(row, col) as.numeric(cors[row, col])
+
+slope_of <- function(model, main, interaction, at = 0) {
+  bhat(model, main) + at * bhat(model, interaction)
+}
+
+clears_05 <- function(model, term) abs(t_of(model, term)) > 1.96
+
+# 0/1 variables stay in their original units. A one-unit change is the
+# group contrast. Standard-deviation units are reserved for the other variables.
+binary_vars <- c("female", "is_white", "is_2022")
+
+scale_keep_binary <- function(df) {
+  df <- as.data.frame(df)
+  cont <- setdiff(names(df), binary_vars)
+  df[cont] <- lapply(df[cont], function(x) as.numeric(scale(x)))
+  df
+}
+```
+
+# Theory 
+Corporate strategy, including revenue budgets and growth goals, is traditionally owned by finance and human resources teams working with senior leadership and the board. Within that process, forecasts of headcount, company size, and hiring plans depend on an estimate of how many employees will leave voluntarily. To build that estimate, teams usually rely on internal data such as engagement surveys and job architecture categorizations. A common anchoring theory is that higher job satisfaction is associated with lower quit intentions.
+
+That assumption treats the decision to leave as something that happens entirely inside the company. Employees also weigh what they see outside it: how likely they think a layoff is, and how easy they think it would be to find an equally good job. Internal data captures neither. This paper examines whether the satisfaction assumption holds once these external labor-market perceptions and socioeconomic factors are taken into account.  Our outcome is expected job search, the effort a currently employed person anticipates devoting to finding a new job within the next year. Expected search is a proxy for voluntary attrition risk; it is not a measure of subsequent quits.
+
+A low expected-search score is often read as a sign that employees are satisfied and will stay. We call this reading the retention illusion, because the same low score can have different causes. An employee may report little intention to search because the job suits them, because they feel secure in it, or because they see no comparable jobs to move to. Only the first reflects satisfaction. The other two can hold at any level of satisfaction, and the third can change quickly when the market does. Security and mobility are also related to satisfaction, so leaving them out can distort what satisfaction appears to predict. We therefore ask two questions. How much do perceptions of security and mobility change what a satisfaction-only reading would conclude? And does satisfaction remain associated with expected search once those perceptions are taken into account?
+
+**Unit of analysis.** The unit of analysis is the employed individual respondent in the General Social Survey in years 2018 and 2022. Each observation is one worker's perceptions of the market, their satisfaction, their expected search, and their demographic characteristics. The associations concern differences across workers in a survey wave, not changes within a person over time.
+
+## Variables
+
+The analysis uses seven variables: one outcome, three attitudes about the job and the job market, and four background controls. Every scale is coded so that a higher value means more of the named quantity. @tbl-variables gives the coding and the direction we expect for each variable, and the text explains the reasoning.
+
+| Variable | Role | Coding | Expected effect on search |
+|:--|:--|:--|:--|
+| Expected job search (`trynewjb_3cat`) | Outcome | 0 not at all likely, 1 somewhat likely, 2 very likely | n/a |
+| Job satisfaction (`satjob_3cat`) | Predictor | 0 low (very or a little dissatisfied), 1 moderate, 2 high (very satisfied) | Lower |
+| Job security (`joblose_3cat`) | Predictor | 0 low (layoff very or fairly likely), 1 moderate (not too likely), 2 high (not likely) | Lower |
+| Job mobility (`jobfind_3cat`) | Predictor | 0 not easy, 1 somewhat easy, 2 very easy to find a similar job | Higher |
+| Survey year (`is_2022`) | Control | 1 = 2022, 0 = 2018 | Higher: less security, more mobility |
+| Sex (`female`) | Control | 1 = female, 0 = male | Unclear: less security raises search, less mobility lowers it |
+| Race (`is_white`) | Control | 1 = white, 0 = Black or another race | Unclear: more security lowers search, more mobility raises it |
+| Education (`educ`) | Control | Years of school | Unclear: more security lowers search, more mobility raises it |
+
+: Coding of each variable and the direction it is expected to move expected search {#tbl-variables}
+
+**Outcome.** Expected job search (`trynewjb_3cat`) is how likely a worker says they are to look for a job with another employer. It is our proxy for voluntary attrition risk. It measures intention, not subsequent quits.
+
+**Attitudes toward the job and the market.**
+
+- *Job satisfaction* (`satjob_3cat`) is the retention path: a worker whose job fits them has less reason to leave, so satisfaction should lower expected search.
+- *Job security* (`joblose_3cat`) is how safe a worker feels from a layoff. A worker who believes a layoff is unlikely faces less pressure to look elsewhere, so security should lower expected search. It may also raise satisfaction, so part of its effect can run through that path.
+- *Job mobility* (`jobfind_3cat`) is how easy a worker thinks it would be to find an equally good job. An easy search is a credible outside option and lowers the cost of looking, so mobility should raise expected search. Part of this effect may also run through satisfaction.
+
+**Background controls.**
+
+- *Survey year* (`is_2022`) separates two different labor markets. 2018 is a pre-pandemic baseline. 2022 follows a period of heavy hiring that was slowing, with the first technology-sector layoffs. We therefore expect workers in 2022 to perceive less security and more mobility. Both pushes raise expected search, so we expect higher search in 2022 through these attitudes. Including year also prevents differences between the waves from being credited to job attitudes, and lets us test whether the attitude relationships changed between waves.
+- *Sex* (`female`) is coded 1 for female. Occupational segregation, caregiving responsibilities, and differences in professional networks may lead women to perceive less security and fewer outside options than men. These two perceptions push search in opposite directions: less security raises it, and fewer options lower it. We treat the net sex difference as an empirical question.
+- *Race* (`is_white`) is coded 1 for white respondents and 0 for Black respondents and respondents of another race. Historical discrimination in hiring and promotion may lead non-white workers to perceive fewer outside options and less secure positions, so we expect white respondents to perceive more of both. These two perceptions push search in opposite directions: more security lowers it, and more outside options raise it. We treat the net race difference as an empirical question.
+- *Education* (`educ`) is years of school. More schooling usually brings more credentials, broader networks, and more transferable skills, so we expect more educated workers to perceive both more mobility and more security. Mobility raises expected search and security lowers it, so these paths offset one another. A more educated worker may also be better matched to a job and report higher satisfaction, which lowers search. The sign of the total education effect is therefore not obvious in advance.
+
+**Causal ordering.** Survey year, sex, race, and education are treated as prior to everything else in the model: they are fixed before a worker forms any view about their job or the market, and none of the attitudes can change them. Security and mobility are caused by these background factors. Satisfaction is caused by the background factors, security, and mobility. Expected search is caused by all of the others. This ordering is an assumption that structures the models, and the data cannot confirm it.
+
+The size of these links determines how much a satisfaction-only forecast can miss. If the links are small, satisfaction is an adequate guide and outside conditions add little. If the links are large, two employees with the same satisfaction score can have very different search intentions, and a forecast built on satisfaction alone would treat them as the same risk. A satisfaction score also cannot show whether people expect to search because their job feels unsafe, because the job itself is less satisfying, or because comparable jobs are easy to find. A current indicator of the outside market should therefore sit alongside satisfaction in headcount planning. This study measures security and mobility as perceptions, which opens a direction for further research: organizations could build and test real-time external proxies for each. Candidates include unemployment and layoff rates for security, and job-posting volume, market salary, and job-level hiring trends for mobility. Further research could ask whether these proxies track what employees report, and whether they improve forecasts of actual voluntary exits when conditions change suddenly. If they do, retention forecasts could adjust as the market moves, not after the next survey.
+
+# Raw Data
+```{r , size = "footnotesize"}
+# install.packages('gssr', repos = c('https://kjhealy.r-universe.dev','https://cloud.r-project.org')) 
+
+data(gss_all)
+
+GSS <- gss_all[, c("year", "satjob", "trynewjb", "jobfind", "joblose", "income16", "realrinc" ,"educ", "degree", "age", "sex", "race", "region", "marital", "health", "happy", "indus10", "occ10" 
+)]
+
+```
+
+```{r,include = FALSE}
+# check which variables are available in each year
+GSS %>%
+filter(year > 2000) %>%
+group_by(year) %>%
+summarise(across(everything(), ~ sum(!is.na(.x))), .groups = "drop") %>%
+filter(if_any(-year, ~ .x > 0)) %>%
+arrange(year) %>%
+print(n = Inf, width = Inf)
+
+# latest year of trynewjb is 2022. it ask in 02, 04, 06, 10, 12, 14, 18, 22
+# incom16 is only available after 2016
+```
+
+```{r}
+# two points of time to analyze: 2018 & 2022 
+gss_18_and_22 <- GSS %>%
+filter(year %in% c(2018, 2022)) %>%
+mutate(is_2018 = case_when(year == 2018 ~ 1, year == 2022 ~ 0, TRUE ~ NA_real_),
+is_2022 = case_when(year == 2022 ~ 1, year == 2018 ~ 0, TRUE ~ NA_real_))
+
+```
+
+# Raw Distribution 
+```{r , size = "footnotesize"}
+
+# Step 2: Data 
+
+# keep only the relevant variables
+gss_18_and_22 <- gss_18_and_22[, c(
+  "jobfind", "satjob", "trynewjb", "joblose", "is_2018", "is_2022",
+  "sex", "race", "educ"
+)]
+
+# labels, value labels, and frequency distribution as-is
+
+list(
+  attributes(gss_18_and_22$jobfind)$label,
+  attributes(gss_18_and_22$jobfind)$labels,
+  descr::freq(ordered(gss_18_and_22$jobfind), plot = F)
+)
+
+list(
+  attributes(gss_18_and_22$joblose)$label,
+  attributes(gss_18_and_22$joblose)$labels,
+  descr::freq(ordered(gss_18_and_22$joblose), plot = F)
+)
+
+list(
+  attributes(gss_18_and_22$satjob)$label,
+  attributes(gss_18_and_22$satjob)$labels,
+  descr::freq(ordered(gss_18_and_22$satjob), plot = F)
+)
+
+list(
+  attributes(gss_18_and_22$trynewjb)$label,
+  attributes(gss_18_and_22$trynewjb)$labels,
+  descr::freq(ordered(gss_18_and_22$trynewjb), plot = F)
+)
+
+list(
+  attributes(gss_18_and_22$sex)$label,
+  attributes(gss_18_and_22$sex)$labels[!is.na(attributes(gss_18_and_22$sex)$labels)],
+  descr::freq(ordered(gss_18_and_22$sex), plot = F)
+)
+
+list(
+  attributes(gss_18_and_22$race)$label,
+  attributes(gss_18_and_22$race)$labels[!is.na(attributes(gss_18_and_22$race)$labels)],
+  descr::freq(ordered(gss_18_and_22$race), plot = F)
+)
+
+summary(gss_18_and_22$educ)
+```
+# Recode variables & distribution 
+## jobfind
+We recode `jobfind` so that a higher value means higher perception that job mobility is easy
+
+* 0 = perception of job mobility is not easy (original value of 3)
+* 1 = perception of job mobility is somewhat easy (original value of 2)
+* 2 = perception of job mobility is very easy (original value of 1)
+* Other values are recoded as missing values.
+
+
+```{r}
+gss_18_and_22 <- gss_18_and_22 %>%
+mutate(jobfind_3cat = case_when(
+  jobfind == 3 ~ 0,
+  jobfind == 2 ~ 1,
+  jobfind == 1 ~ 2,
+  TRUE ~ NA_real_
+))  
+
+descr::freq(ordered(gss_18_and_22$jobfind_3cat), plot = F)
+
+```
+
+## joblose
+We recode `joblose` so that it has fewer categories and a higher value means higher perception of job security
+
+* 0 = low perception of job security (original value of 1 very likely to lose job & original value of 2 fairly likely to lose job)
+* 1 = moderate perception of job security (original value of 3 not too likely to lose job)
+* 2 = high perception of job security (original value of 4 not likely to lose job)
+* Other values are recoded as missing values.
+
+
+```{r}
+gss_18_and_22 <- gss_18_and_22 %>%
+mutate(joblose_3cat = case_when(
+  joblose == 1 ~ 0,
+  joblose == 2 ~ 0,
+  joblose == 3 ~ 1,
+  joblose == 4 ~ 2,
+  TRUE ~ NA_real_
+))  
+
+descr::freq(ordered(gss_18_and_22$joblose_3cat), plot = F)
+
+```
+
+## satjob
+We recode the independent variable `satjob` so that it has fewer categories and a higher value means more satisfaction:
+
+* 0 = Low satisfaction (very dissatisfied (value of 4) & little dissatisfied (value of 3))
+* 1 = Moderate satisfaction (moderately satisfied (value of 2))
+* 2 = High satisfaction (very satisfied (value of 1))
+* Other values are recoded as missing values.
+
+```{r}
+gss_18_and_22 <- gss_18_and_22 %>%
+mutate(satjob_3cat = case_when(
+  satjob == 4 | satjob == 3 ~ 0,
+  satjob == 2 ~ 1,
+  satjob == 1 ~ 2,
+  TRUE ~ NA_real_
+))
+descr::freq(ordered(gss_18_and_22$satjob_3cat), plot = F)
+```
+
+## trynewjb
+We recode the dependent variable `trynewjb` so that a higher value means a greater likelihood of looking for a new job:
+
+* 0 = low likelihood of job seeking (not at all likely, original value 3)
+* 1 = moderate likelihood of job seeking (somewhat likely, original value 2)
+* 2 = high likelihood of job seeking (very likely, original value 1)
+* Other values are recoded as missing values.
+
+```{r}
+gss_18_and_22 <- gss_18_and_22 %>%
+mutate(trynewjb_3cat = case_when(
+  trynewjb == 3 ~ 0,
+  trynewjb == 2 ~ 1,
+  trynewjb == 1 ~ 2,
+  TRUE ~ NA_real_
+))
+descr::freq(ordered(gss_18_and_22$trynewjb_3cat), plot = F)
+```
+
+## sex, race, and education
+`sex` in the GSS is 1 = male and 2 = female. The regression uses `female`, coded 0 = male and 1 = female, so the coefficient is the difference between women and men.
+
+`race` enters as `is_white`. `educ` is years of school, kept as recorded.
+
+* `female` = 1 if sex is female (original value 2), and 0 if sex is male (original value 1)
+* `is_white` = 1 if race is white (original value 1), and 0 if race is black or other (original values 2 and 3)
+* Other values of sex and race are recoded as missing
+
+```{r}
+gss_18_and_22 <- gss_18_and_22 %>%
+  mutate(
+    educ = as.numeric(zap_labels(educ)),
+    sex_n = as.numeric(zap_labels(sex)),
+    race_n = as.numeric(zap_labels(race)),
+    female = case_when(sex_n == 2 ~ 1, sex_n == 1 ~ 0, TRUE ~ NA_real_),
+    is_white = case_when(race_n == 1 ~ 1, race_n %in% c(2, 3) ~ 0, TRUE ~ NA_real_)
+  )
+
+descr::freq(ordered(gss_18_and_22$female), plot = F)
+descr::freq(ordered(gss_18_and_22$is_white), plot = F)
+summary(gss_18_and_22$educ)
+```
+
+# Statistical analysis
+
+Model 1 has no interactions. Model 2 adds every two-way interaction. Model 3 keeps only the interactions that are statistically significant in Model 2. The Chow tests ask whether those interactions improve the fit. The coefficients discussed below are unstandardized, so a coefficient is a change in the 0–2 search score.
+
+## Correlations
+
+These are the Pearson correlations among the predictors. The matrix uses the same complete cases as the regressions, so each pair is computed on one shared sample. This is the sample for every model below.
+
+```{r}
+# one sample for the correlations and all three models
+gss_mod <- gss_18_and_22 %>%
+  select(
+    trynewjb_3cat, satjob_3cat, jobfind_3cat, joblose_3cat,
+    is_2022, female, is_white, educ
+  ) %>%
+  drop_na()
+
+nrow(gss_mod)
+table(gss_mod$is_2022)
+
+data_cor <- gss_mod %>%
+  select(satjob_3cat, jobfind_3cat, joblose_3cat, is_2022,
+         female, is_white, educ, trynewjb_3cat) %>%
+  rename(satisfaction = satjob_3cat,
+         mobility     = jobfind_3cat,
+         security     = joblose_3cat,
+         year2022     = is_2022,
+         female       = female,
+         white        = is_white,
+         educ         = educ,
+         search       = trynewjb_3cat)
+
+cors <- cor(data_cor, use = "complete.obs")
+round(cors, 3)
+```
+
+The 2018 and 2022 waves contain `r format(nrow(gss_18_and_22), big.mark = ",")` respondents. Listwise deletion leaves `r format(nrow(gss_mod), big.mark = ",")` cases, `r fmt_num(100 * nrow(gss_mod) / nrow(gss_18_and_22), 0)` percent of the two waves: `r format(sum(gss_mod$is_2022 == 0), big.mark = ",")` from 2018 and `r format(sum(gss_mod$is_2022 == 1), big.mark = ",")` from 2022. The loss is concentrated in the market items. `joblose` is missing for `r fmt_num(100 * mean(is.na(gss_18_and_22$joblose_3cat)), 0)` percent of the two-wave sample and `jobfind` for `r fmt_num(100 * mean(is.na(gss_18_and_22$jobfind_3cat)), 0)` percent, because the GSS asks those questions of only some respondents. Expected search is missing for `r fmt_num(100 * mean(is.na(gss_18_and_22$trynewjb_3cat)), 0)` percent. The regressions do not use GSS weights, so they describe this complete-case sample.
+
+```{r}
+#| label: fig-cor-heatmap
+#| fig-width: 8
+#| fig-height: 6.5
+#| fig-cap: 'Pairwise correlations among expected search, the three attitudes, and the four background controls. Blue is negative and orange is positive. Stars mark p < .05 (\*), p < .01 (\*\*), and p < .001 (\*\*\*).'
+
+n_cor <- nrow(data_cor)
+
+# order and display names: outcome, attitudes, then controls
+var_order  <- c("search", "satisfaction", "security", "mobility",
+                "year2022", "female", "white", "educ")
+var_labels <- c(search = "Expected search", satisfaction = "Satisfaction",
+                security = "Security", mobility = "Mobility",
+                year2022 = "Year 2022", female = "Female",
+                white = "White", educ = "Education")
+
+cor_plot <- cors[var_order, var_order]
+
+# p-values for each correlation from its t statistic (no extra packages)
+t_mat <- cor_plot * sqrt((n_cor - 2) / (1 - cor_plot^2))
+p_mat <- 2 * pt(-abs(t_mat), df = n_cor - 2)
+stars <- ifelse(p_mat < .001, "***",
+         ifelse(p_mat < .01,  "**",
+         ifelse(p_mat < .05,  "*", "")))
+
+# long format, lower triangle only (the diagonal is always 1)
+cor_long <- as.data.frame(as.table(cor_plot)) %>%
+  setNames(c("row", "col", "r")) %>%
+  mutate(
+    row_i = match(row, var_order),
+    col_i = match(col, var_order),
+    star  = as.vector(stars)
+  ) %>%
+  filter(row_i > col_i) %>%
+  mutate(
+    row   = factor(row, levels = rev(var_order), labels = rev(var_labels[var_order])),
+    col   = factor(col, levels = var_order,      labels = var_labels[var_order]),
+    label = sprintf("%.2f%s", r, star)
+  )
+
+ggplot(cor_long, aes(x = col, y = row, fill = r)) +
+  geom_tile(color = "white", linewidth = 0.8) +
+  geom_text(aes(label = label, color = abs(r) > 0.18), size = 3.6) +
+  scale_color_manual(values = c(`TRUE` = "white", `FALSE` = "grey20"),
+                     guide = "none") +
+  scale_fill_gradient2(
+    low = "#306fd8", mid = "white", high = "#d67b00",
+    midpoint = 0, limits = c(-0.3, 0.3),
+    name = "Correlation (r)"
+  ) +
+  labs(x = NULL, y = NULL) +
+  coord_fixed() +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid  = element_blank(),
+    axis.text.x = element_text(angle = 40, hjust = 1)
+  )
+```
+
+Overall, the correlations are modest: no pair exceeds |r| = 0.27, so no single variable explains expected search. The pattern has three parts.
+
+**Satisfaction and market perceptions each relate to search in the expected direction.**
+
+- Satisfaction has the strongest link to search (r = -0.262): more satisfied workers report less search.
+- Security is next (r = -0.216): workers who feel safe from a layoff report less search.
+- Mobility goes the other way (r = 0.117): workers who see an easy outside job report more search.
+
+**The attitudes overlap with each other, but only partly.**
+
+- Satisfied workers also tend to feel more secure (r = 0.226) and to see outside jobs as slightly easier to find (r = 0.089).
+- Workers who see easy outside jobs also tend to feel more secure (r = 0.156).
+- Because the overlap is partial, each attitude can carry information about search that the others do not.
+
+**Background characteristics link more weakly to the outcome and the attitudes.**
+
+- Race: white respondents report less search (r = -0.163) and have more years of school (r = 0.141).
+- Education: more educated workers report slightly less search (r = -0.099), feel somewhat more secure (r = 0.091), and are somewhat more likely to be in the 2022 wave (r = 0.090).
+- Year: relative to 2018, the 2022 wave is associated with slightly higher perceived mobility (r = 0.083) and slightly lower security (r = -0.079).
+- Sex is nearly uncorrelated with the other variables. Its one notable link is a weak positive one with education (r = 0.064): women report slightly more years of school.
+
+These are simple pairwise correlations, so they do not yet account for the other variables. The regression models below test whether these patterns hold once all variables are included.
+
+## Model 1: regression without interactions
+
+Model 1 is the additive equation. Each coefficient is the associated difference in expected search when that predictor is one unit higher and the other predictors are held constant.
+
+```{r}
+options(scipen = 12)
+
+# Model 1
+mod1 <- lm(
+  trynewjb_3cat ~ satjob_3cat + jobfind_3cat + joblose_3cat + is_2022 +
+    female + is_white + educ,
+  data = gss_mod
+)
+summary(mod1)
+```
+
+Model 1 adds all seven predictors at once. The fitted equation, using the unstandardized coefficients, is
+
+`trynewjb_3cat` = 1.526 - 0.257 `satjob_3cat` + 0.169 `jobfind_3cat` - 0.216 `joblose_3cat` - 0.081 `is_2022` + 0.000 `female` - 0.226 `is_white` - 0.015 `educ`
+
+Each coefficient is the change in the 0–2 expected-search score for a one-unit rise in that variable, holding the others constant. Every coefficient except `female` is statistically significant at the 0.05 level (|t| > 1.96).
+
+| Variable | Coefficient | t | p | Reading |
+|:--|--:|--:|--:|:--|
+| Satisfaction | -0.257 | -11.564 | < 0.001 | More satisfied workers report less search |
+| Security | -0.216 | -8.804 | < 0.001 | Workers who feel safer report less search |
+| Mobility | 0.169 | 8.558 | < 0.001 | Workers who see easier outside jobs report more search |
+| Year 2022 | -0.081 | -2.648 | 0.008 | Less search in 2022 than in 2018, holding the job items constant |
+| White | -0.226 | -6.818 | < 0.001 | White respondents report less search than non-white respondents |
+| Education | -0.015 | -2.776 | 0.006 | Slightly less search per year of school |
+| Female | 0.000 | -0.001 | 0.999 | No difference between women and men |
+
+The three attitudes all point in the expected directions, and each stands out even with the others in the model. Moving from the lowest to the highest category lowers expected search by about 0.51 points for satisfaction and 0.43 for security, and raises it by about 0.34 for mobility, on a 0–2 scale. Race has a similar-sized coefficient (-0.226), while the education effect is small: four more years of school is associated with about 0.06 fewer points of search. Sex has no association with search once the other variables are included.
+
+Model 1 accounts for 14.9 percent of the variance in expected search (R² = 0.149, adjusted R² = 0.146). Most of the variation in search is therefore left unexplained by these variables.
+
+### Standardized coefficients
+
+The outcome and the continuous predictors are in standard-deviation units. `female`, `is_white`, and `is_2022` stay coded 0 and 1, so a binary coefficient is the gap between the two groups in standard deviations of expected search. These coefficients are for comparing magnitudes. The substantive reading stays with the unstandardized coefficients, which are in points on the search score.
+
+```{r}
+gss_std <- scale_keep_binary(gss_mod)
+mod1_std <- lm(
+  trynewjb_3cat ~ satjob_3cat + jobfind_3cat + joblose_3cat + is_2022 +
+    female + is_white + educ,
+  data = gss_std
+)
+summary(mod1_std)
+
+# largest absolute standardized coefficients first
+std_b <- coef(mod1_std)[-1]
+std_b[order(abs(std_b), decreasing = TRUE)]
+```
+
+A one-standard-deviation difference in satisfaction lines up with a `r fmt_num(bhat(mod1_std, "satjob_3cat"))` standard-deviation difference in expected search. The coefficients are `r fmt_num(bhat(mod1_std, "joblose_3cat"))` for security and `r fmt_num(bhat(mod1_std, "jobfind_3cat"))` for mobility. The white/non-white gap is `r fmt_num(bhat(mod1_std, "is_white"))` standard deviations of expected search, the 2022/2018 gap is `r fmt_num(bhat(mod1_std, "is_2022"))`, and the female/male gap is `r fmt_num(bhat(mod1_std, "female"))`.
+
+## Model 2: all two-way interactions
+
+`^2` expands the equation into every main effect and every product of two predictors.
+
+In a model with products, a main-effect coefficient is the slope when the other variable in the product is 0. For the 0–2 job scores, for sex, for year, and for `is_white`, 0 is a real group in the data. For education, 0 is zero years of school. The product coefficients are the change in one slope for a one-unit increase in the other variable.
+
+```{r}
+# Model 2: every two-way interaction
+mod2 <- lm(
+  trynewjb_3cat ~ (satjob_3cat + jobfind_3cat + joblose_3cat + is_2022 +
+    female + is_white + educ)^2,
+  data = gss_mod
+)
+summary(mod2)
+
+# interactions that clear p < 0.05 in Model 2
+coef2 <- summary(mod2)$coefficients
+keep_int <- rownames(coef2)[
+  grepl(":", rownames(coef2)) &
+    !is.na(coef2[, "Pr(>|t|)"]) &
+    coef2[, "Pr(>|t|)"] < 0.05
+]
+keep_int
+round(coef2[keep_int, , drop = FALSE], 4)
+
+year_int_rows <- grepl("is_2022", rownames(coef2)) & grepl(":", rownames(coef2))
+year_ints_ns <- all(coef2[year_int_rows, "Pr(>|t|)"] >= 0.05)
+```
+
+The fitted equation, using the unstandardized coefficients, is
+
+`trynewjb_3cat` = `r fitted_eq(mod2)`
+
+Model 2 adds all 21 two-way interactions, one for each pair of predictors. Each interaction asks whether one variable's link to expected search depends on the level of another. Seven of the 21 are significant at the 0.05 level. Model 2 explains 17.1 percent of the variance (R² = 0.171, adjusted R² = 0.161), compared with 14.9 percent (adjusted 0.146) in Model 1.
+
+| Interaction | Coefficient | What it means |
+|:--|--:|:--|
+| Satisfaction × mobility | -0.078 | Satisfaction relates more strongly to lower search when outside jobs seem easy to find |
+| Satisfaction × security | +0.082 | Satisfaction relates less strongly to search when security is high |
+| Satisfaction × education | -0.019 | Satisfaction relates more strongly to lower search at higher education |
+| Mobility × security | +0.077 | Easy outside jobs raise search more when security is high |
+| Mobility × female | -0.093 | In Model 2, easy outside jobs raise search less for women (slope 0.247 vs. 0.340 for men) |
+| Security × white | -0.132 | In Model 2, security lowers search more for white respondents (slope -0.454 vs. -0.322 for others) |
+| White × education | +0.029 | Education's small negative link to search is positive for white respondents |
+
+The interactions fall into two groups. Four involve the attitudes themselves, so satisfaction, security and mobility work together as well as separately: satisfaction does more to lower search when outside jobs seem easy and less when security is high, and easy outside jobs raise search more when security is high. The other three show that some links differ across groups: the mobility link is weaker for women, the security link is stronger for white respondents, and education relates to search differently by race.
+
+None of these changes the main picture from Model 1. Satisfaction and security still relate to lower search and mobility to higher search. The interactions add about two points of explained variance (0.171 vs. 0.149), and with 21 tests, one or two significant results could arise by chance. Model 3 therefore keeps only these seven, and the Chow test asks whether they improve the fit.
+
+*Note on reading the slopes:* these are Model 2 slopes, for a reference worker with every other variable at zero (for example, male, Black or another race, 2018, and zero years of school), not averages across respondents. The conclusion table reports the same contrasts from Model 3, so the two sets of numbers differ.
+
+### Standardized coefficients
+
+Continuous predictors are standardized before the products are formed, the same way as in Model 1. `female`, `is_white`, and `is_2022` stay coded 0 and 1. A main-effect slope for a continuous predictor is the slope when the other continuous predictors are at their means and every binary predictor is 0, so the reference case is a man who is black or other, surveyed in 2018, with average scores on the centered predictors. A binary coefficient is the gap between its two groups at the mean of the continuous predictors and at 0 on the other binaries. A product of two continuous predictors is how much one slope changes for a one-standard-deviation increase in the other. A product of a continuous predictor and a binary is how much that slope changes between the two groups.
+
+```{r}
+mod2_std <- lm(
+  trynewjb_3cat ~ (satjob_3cat + jobfind_3cat + joblose_3cat + is_2022 +
+    female + is_white + educ)^2,
+  data = gss_std
+)
+summary(mod2_std)
+
+# largest absolute standardized coefficients first
+std_b2 <- coef(mod2_std)[-1]
+std_b2[order(abs(std_b2), decreasing = TRUE)]
+```
+
+The largest main-effect coefficients are the white/non-white gap (`r fmt_num(bhat(mod2_std, "is_white"))`), the 2022/2018 gap (`r fmt_num(bhat(mod2_std, "is_2022"))`), and mobility (`r fmt_num(bhat(mod2_std, "jobfind_3cat"))`). The largest product coefficients are female × white (`r fmt_num(bhat(mod2_std, "female:is_white"))`), security × white (`r fmt_num(bhat(mod2_std, "joblose_3cat:is_white"))`), and white × education (`r fmt_num(bhat(mod2_std, "is_white:educ"))`).
+
+## Model 3: significant interactions only
+
+Model 3 keeps the products that cleared 0.05 in Model 2 and drops the rest. Every main effect stays in the equation. The cutoff is the same one used to read the stars in Model 2: an interaction has to have p < 0.05 there to be kept here.
+
+```{r}
+# Model 3
+main_x <- c(
+  "satjob_3cat", "jobfind_3cat", "joblose_3cat", "is_2022",
+  "female", "is_white", "educ"
+)
+mod3_formula <- reformulate(c(main_x, keep_int), response = "trynewjb_3cat")
+mod3_formula
+
+mod3 <- lm(mod3_formula, data = gss_mod)
+summary(mod3)
+```
+
+The fitted equation, using the unstandardized coefficients, is
+
+`trynewjb_3cat` = `r fitted_eq(mod3)`
+
+All `r length(keep_int)` products remain under the 0.05 line after the other interactions are dropped. Model 3's R-squared is `r fmt_num(r2_of(mod3), 3)` (adjusted R-squared = `r fmt_num(summary(mod3)$adj.r.squared, 3)`).
+
+Model 3 is the equation we interpret. The Chow tests below are the reason: these seven interactions improve on Model 1, and the fourteen interactions left out of Model 3 do not improve the fit jointly. The coefficients are unstandardized. Each slope below holds the other variables in its products at 0.
+
+Satisfaction lowers search more when outside jobs seem easier to find and when schooling is higher, and that link is weaker when security is high. Security lowers search. With satisfaction and mobility at 0, the security slope is `r fmt_num(bhat(mod3, "joblose_3cat"))` for Black respondents and respondents of another race, and `r fmt_num(slope_of(mod3, "joblose_3cat", "joblose_3cat:is_white", 1))` for white respondents. Mobility raises search. For men with security at 0, the mobility slope is `r fmt_num(bhat(mod3, "jobfind_3cat"))` when satisfaction is 0 and `r fmt_num(slope_of(mod3, "jobfind_3cat", "satjob_3cat:jobfind_3cat", 2))` when satisfaction is 2. At satisfaction 0 and security 0, that slope is `r fmt_num(slope_of(mod3, "jobfind_3cat", "jobfind_3cat:female", 1))` for women and `r fmt_num(bhat(mod3, "jobfind_3cat"))` for men. Education's association with search is `r fmt_num(bhat(mod3, "educ"))` per year of school for respondents who are Black or of another race, and `r fmt_num(slope_of(mod3, "educ", "is_white:educ", 1))` for white respondents.
+
+## Chow test
+
+The Chow test asks whether an equation with interaction terms explains more variance than an equation without them. The null hypothesis is that the difference in explained variance between the two equations is zero in the population. Rejecting the null means the interaction terms add explanatory power at the 0.05 level.
+
+The statistic follows an F distribution. Compare it with the critical value at α = 0.05. The numerator degrees of freedom are M. The denominator degrees of freedom are N − K − M. Here df2 is greater than 120.
+
+$$
+F = \frac{(R^2_{large} - R^2_{small}) / M}{(1 - R^2_{large}) / (N - K - M)}
+$$
+
+where
+
+* M = number of interaction variables included in the equation
+* K = number of coefficients in the smaller equation, including the intercept. For a test against Model 1, that is the number of original predictors + 1
+* N = number of observations
+* R²_small = R-squared of the smaller equation
+* R²_large = R-squared of the larger equation
+
+The three models compared here are the ones fit above.
+
+* Model 1: regression with no interaction terms
+* Model 2: regression with every two-way interaction
+* Model 3: regression with only the interactions that were significant in Model 2
+
+```{r}
+chow_stat <- function(small, big) {
+  a <- anova(small, big)
+  M <- unname(a[2, "Df"])
+  df2 <- unname(a[2, "Res.Df"])
+  N <- nobs(big)
+  K <- N - df2 - M
+  r2_small <- summary(small)$r.squared
+  r2_big <- summary(big)$r.squared
+  num <- (r2_big - r2_small) / M
+  den <- (1 - r2_big) / df2
+  data.frame(
+    M = M,
+    K = K,
+    N = N,
+    df1 = M,
+    df2 = df2,
+    R2_small = r2_small,
+    R2_big = r2_big,
+    RSS_small = unname(a[1, "RSS"]),
+    RSS_big = unname(a[2, "RSS"]),
+    numerator = num,
+    denominator = den,
+    F_hand = num / den,
+    F_anova = unname(a[2, "F"]),
+    crit_05 = qf(0.95, M, df2),
+    p = unname(a[2, "Pr(>F)"])
+  )
+}
+
+chow_verdict <- function(x, what) {
+  if (x$F_hand > x$crit_05) {
+    paste0(
+      "Since ", fmt_num(x$F_hand, 3), " > ", fmt_num(x$crit_05, 3),
+      ", we reject the null hypothesis that ", what,
+      " explain the same amount of variance. The extra terms add explanatory power at the 0.05 level."
+    )
+  } else {
+    paste0(
+      "Since ", fmt_num(x$F_hand, 3), " < ", fmt_num(x$crit_05, 3),
+      ", we fail to reject the null hypothesis that ", what,
+      " explain the same amount of variance. There is no significant addition to the R-squared."
+    )
+  }
+}
+
+# Model 2 against Model 1, Model 3 against Model 1, Model 2 against Model 3
+chow_21 <- chow_stat(mod1, mod2)
+chow_31 <- chow_stat(mod1, mod3)
+chow_32 <- chow_stat(mod3, mod2)
+```
+
+### Test Model 2 against Model 1
+
+Given: M = `r chow_21$M`; K = `r length(coef(mod1)) - 1` + 1 = `r chow_21$K`; N = `r chow_21$N`; R² for Model 1 = `r fmt_num(chow_21$R2_small, 4)`; R² for Model 2 = `r fmt_num(chow_21$R2_big, 4)`.
+
+$$
+F = \frac{(`r fmt_num(chow_21$R2_big, 4)` - `r fmt_num(chow_21$R2_small, 4)`) / `r chow_21$M`}{(1 - `r fmt_num(chow_21$R2_big, 4)`) / `r chow_21$df2`} = `r fmt_num(chow_21$F_hand, 3)`
+$$
+
+The critical value of F with df1 = `r chow_21$df1` (M), df2 = `r chow_21$df2` (N − K − M), and α = 0.05 is `r fmt_num(chow_21$crit_05, 3)`.
+
+`r chow_verdict(chow_21, "the equation with every two-way interaction and the equation with no interactions")`
+
+```{r}
+# check your work: Chow test
+anova(mod1, mod2)
+```
+
+### Test Model 3 against Model 1
+
+Given: M = `r chow_31$M`; K = `r length(coef(mod1)) - 1` + 1 = `r chow_31$K`; N = `r chow_31$N`; R² for Model 1 = `r fmt_num(chow_31$R2_small, 4)`; R² for Model 3 = `r fmt_num(chow_31$R2_big, 4)`.
+
+$$
+F = \frac{(`r fmt_num(chow_31$R2_big, 4)` - `r fmt_num(chow_31$R2_small, 4)`) / `r chow_31$M`}{(1 - `r fmt_num(chow_31$R2_big, 4)`) / `r chow_31$df2`} = `r fmt_num(chow_31$F_hand, 3)`
+$$
+
+The critical value of F with df1 = `r chow_31$df1` (M), df2 = `r chow_31$df2` (N − K − M), and α = 0.05 is `r fmt_num(chow_31$crit_05, 3)`.
+
+`r chow_verdict(chow_31, paste0("the equation with ", chow_31$M, " interaction terms and the equation with no interactions"))`
+
+```{r}
+# check your work: Chow test
+anova(mod1, mod3)
+```
+
+### Test Model 2 against Model 3
+
+This test asks whether the full set of interactions does better than the significant ones alone. M is the number of interaction variables included in Model 2 beyond the ones already in Model 3. K is the number of coefficients in Model 3, including the intercept.
+
+Given: M = `r chow_32$M`; K = `r length(coef(mod3)) - 1` + 1 = `r chow_32$K`; N = `r chow_32$N`; R² for Model 3 = `r fmt_num(chow_32$R2_small, 4)`; R² for Model 2 = `r fmt_num(chow_32$R2_big, 4)`.
+
+$$
+F = \frac{(`r fmt_num(chow_32$R2_big, 4)` - `r fmt_num(chow_32$R2_small, 4)`) / `r chow_32$M`}{(1 - `r fmt_num(chow_32$R2_big, 4)`) / `r chow_32$df2`} = `r fmt_num(chow_32$F_hand, 3)`
+$$
+
+The critical value of F with df1 = `r chow_32$df1` (M), df2 = `r chow_32$df2` (N − K − M), and α = 0.05 is `r fmt_num(chow_32$crit_05, 3)`.
+
+`r chow_verdict(chow_32, "the equation with every two-way interaction and the equation that keeps only the significant interactions")`
+
+```{r}
+# check your work: Chow test
+anova(mod3, mod2)
+```
+
+The three Chow tests are collected below. The hand F is the statistic from the R-squared formula. The anova F is the same comparison. The critical value is the 0.05 cutoff for that comparison. Extra terms add explanatory power when the hand F is larger than that cutoff.
+
+```{r}
+chow_row <- function(label, x) {
+  data.frame(
+    Comparison = label,
+    `R² small → large` = paste(fmt_num(x$R2_small, 4), "→", fmt_num(x$R2_big, 4)),
+    `RSS small → large` = paste(fmt_num(x$RSS_small, 1), "→", fmt_num(x$RSS_big, 1)),
+    M = x$M,
+    `Hand F (from R²)` = fmt_num(x$F_hand, 3),
+    `anova F` = fmt_num(x$F_anova, 4),
+    `Critical value (α = 0.05)` = fmt_num(x$crit_05, 3),
+    `Extra terms add explanatory power` = if (x$F_hand > x$crit_05) "Yes" else "No",
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+}
+
+chow_table <- rbind(
+  chow_row("Model 2 vs. Model 1", chow_21),
+  chow_row("Model 3 vs. Model 1", chow_31),
+  chow_row("Model 2 vs. Model 3", chow_32)
+)
+knitr::kable(chow_table, align = "l")
+```
+
+# Conclusion
+
+```{r}
+# Does security + mobility add to satisfaction and the controls?
+mod_sat_ctrl <- lm(
+  trynewjb_3cat ~ satjob_3cat + is_2022 + female + is_white + educ,
+  data = gss_mod
+)
+summary(mod_sat_ctrl)$r.squared
+market_add <- anova(mod_sat_ctrl, mod1)
+market_add
+```
+
+**Main result.** Satisfaction is the strongest predictor of expected search. In standardized terms (Model 1), satisfaction is -0.233, security -0.180, and mobility +0.171, so the two job-market perceptions are nearly as large as satisfaction itself. Satisfaction plus year, sex, race, and education accounts for `r fmt_num(100 * r2_of(mod_sat_ctrl), 1)` percent of the variance in expected search. Adding security and mobility raises that to `r fmt_num(100 * r2_of(mod1), 1)` percent. The two perceptions add explanatory power (F = `r fmt_num(market_add[2, "F"], 3)`, df = `r market_add[2, "Df"]` and `r market_add[2, "Res.Df"]`, p `r fmt_p(market_add[2, "Pr(>F)"])`).
+
+**Which model we interpret.** The Chow tests compare each model with the one before it.
+
+| Model | What it contains | R² | Chow test |
+|:--|:--|--:|:--|
+| 1 | Seven variables, no interactions | 14.9% | Baseline |
+| 2 | Model 1 plus all 21 two-way interactions | 17.1% | Improves on Model 1 (F = 2.850, critical value 1.561) |
+| 3 | Model 1 plus the 7 interactions significant in Model 2 | 16.5% | Improves on Model 1 (F = 6.257, critical value 2.014) |
+
+Model 3 explains almost as much as Model 2 with 14 fewer terms, and the 14 dropped terms add nothing jointly (F = 1.144, critical value 1.696). Model 3 is therefore the equation we interpret. Because we chose its interactions after seeing Model 2, we treat them as exploratory.
+
+**What we expected and what we found.** β is the Model 1 coefficient: standard-deviation units for the continuous variables, and the group gap for year, sex, and race. Paired slopes are unstandardized Model 3 coefficients. r is the Pearson correlation.
+
+| Variable | Expected | Found | Verdict |
+|:--|:--|:--|:--|
+| Satisfaction | Lowers search | β = -0.233 (r = -0.262). In Model 3 the slope is less negative when security is high (+0.081), which we did not anticipate | Supported |
+| Security | Lowers search, raises satisfaction | β = -0.180 (r = -0.216). Correlated with satisfaction at 0.226 | Supported |
+| Mobility | Raises search | β = +0.171, larger than r = 0.117 because mobility correlates with satisfaction (0.089), which lowers search. In Model 3, for men with security at 0, the slope is 0.207 at satisfaction 0 and 0.044 at satisfaction 2, so the effect is concentrated among less satisfied workers | Supported |
+| Survey year | 2022: less security, more mobility | Security r = -0.079, mobility r = 0.083. 2022 respondents report 0.081 fewer points of search (p = 0.008) holding the other variables constant. That Model 1 coefficient is the direct effect; the decomposition gives indirect paths of +0.072 standard deviations through lower security and higher mobility, and a direct effect of -0.106 | Supported |
+| Race | White respondents perceive more security and more mobility | More security (r = 0.063) but not easier mobility (r = -0.018). Model 1 coefficient -0.226. In Model 3, the security slope is steeper for white respondents (-0.425 vs. -0.264), unanticipated | Partly supported |
+| Sex | Women perceive less security and less mobility | Nearly uncorrelated with both. In Model 3, at satisfaction 0 and security 0, the mobility slope is smaller for women (0.128 vs. 0.207 for men) | Not supported as expected |
+| Education | More security and more mobility | More security (r = 0.091), negligible link to mobility (r = 0.047) and satisfaction (r = 0.050). Model 1 coefficient -0.015 per year of school. In Model 3, the satisfaction slope is steeper at higher education (-0.023 per year), unanticipated | Partly supported |
+
+**Did the relationships change between waves?** None of the year interactions in Model 2 is significant, including those with satisfaction (p = 0.325), mobility (p = 0.898) and security (p = 0.728). The data show no evidence that the links between the job attitudes and expected search changed from 2018 to 2022. A non-significant result does not prove they are identical.
+
+**Implications for headcount planning.** Two employees with the same satisfaction score can differ in expected search depending on whether their job feels safe and whether comparable jobs seem easy to find. A satisfaction score alone cannot show which of these explains a low or high search score, so a current indicator of the outside market should sit alongside satisfaction in headcount planning. Because security and mobility are measured here as perceptions, future work can test whether real-time external proxies, such as unemployment and layoff rates, job-posting volume, market salary and job-level hiring trends, track what employees report and improve forecasts of actual exits when conditions change.
+
+
+
+# Additional Research: Decomposition of Model 1
+
+A correlation shows how strongly two variables move together, but not why. This section splits each relationship in Model 1 into parts, so we can see how much of satisfaction's link to expected search is its own and how much comes from other variables.
+
+For each predictor, the **total** association with expected search is split into three parts:
+
+- **Direct:** the effect that goes straight from the predictor to search, holding the other variables constant (the Model 1 coefficient).
+- **Indirect:** the effect that passes through another variable on the way, such as security raising satisfaction, which in turn lowers search.
+- **Spurious:** the leftover part of the total that comes from other variables moving together with the predictor, not from the predictor itself.
+
+Total = Direct + Indirect + Spurious.
+
+The paths follow the causal order from the Variables section. Year, sex, race, and education come first and shape security and mobility. Satisfaction depends on those four and on security and mobility. Expected search depends on everything before it. This order is an assumption, and this section covers the additive Model 1 only, on the same complete-case sample.
+
+Satisfaction, mobility, security, education, and expected search are standardized, so their coefficients are in standard deviations. Year, sex, and race stay coded 0/1, so their coefficients are the gap between the two groups, in standard deviations of the outcome. Because of this, the size of a group gap should not be compared directly with a per-standard-deviation effect such as satisfaction's. @fig-decomp shows the direct effects.
+
+
+```{r}
+#| label: fig-decomp
+#| echo: false
+#| tidy: false
+#| fig-width: 11
+#| fig-height: 7
+#| fig-cap: "Paths in the Model 1 decomposition. The number is the source: X1 satisfaction, X2 mobility, X3 security, X4 year, X5 sex, X6 race, X7 education. The letter is the target: a expected search, b satisfaction, c mobility, d security. The value is that arrow's direct effect, in standard deviations of the target. Year, sex, and race stay coded 0/1, so those arrows are group gaps."
+
+box <- function(label, xmin, xmax, ymin, ymax, lty = "solid", lwd = 0.6) {
+  data.frame(
+    label, xmin, xmax, ymin, ymax, lty, lwd,
+    cx = (xmin + xmax) / 2, cy = (ymin + ymax) / 2,
+    stringsAsFactors = FALSE
+  )
+}
+seg <- function(x, y, xend, yend, lab, lx, ly, lty = "solid") {
+  data.frame(x, y, xend, yend, lab, lx, ly, lty, kind = "seg", curv = 0)
+}
+crv <- function(x, y, xend, yend, lab, lx, ly, curv, lty = "solid") {
+  data.frame(x, y, xend, yend, lab, lx, ly, lty, kind = "crv", curv = curv)
+}
+
+boxes <- rbind(
+  box("Race\nX6\n(is_white)", 0.15, 2.85, 8.35, 10.15, "2262", 0.7),
+  box("Sex\nX5\n(female)", 0.15, 2.85, 5.85, 7.65, "84", 0.7),
+  box("Education\nX7\n(educ)", 0.15, 2.85, 3.35, 5.15, "13134313", 0.7),
+  box("Survey year\nX4\n(is_2022)", 0.15, 2.85, 0.85, 2.65, "1343", 0.7),
+  box("Job security\nX3\n(joblose_3cat)", 5.05, 7.55, 7.25, 9.15, "44", 0.7),
+  box("Job mobility\nX2\n(jobfind_3cat)", 5.05, 7.55, 3.55, 5.45, "13", 0.75),
+  box("Job satisfaction\nX1\n(satjob_3cat)", 9.05, 11.65, 5.15, 7.25, "solid", 0.6),
+  box("Expected job search\nY\n(trynewjb_3cat)", 13.15, 15.85, 4.65, 7.55, "solid", 1.15)
+)
+
+paths <- rbind(
+  seg(2.85, 8.95, 5.05, 8.35, "6d\n0.114", 3.85, 8.95, "2262"),
+  seg(2.85, 8.45, 5.05, 5.35, "6c\n-0.059", 3.25, 7.7, "2262"),
+  seg(2.85, 6.55, 5.05, 4.85, "5c\n-0.042", 3.85, 5.85, "84"),
+  seg(2.85, 7.5, 5.05, 7.85, "5d\n-0.018", 3.95, 7.95, "84"),
+  seg(2.85, 6.85, 9.05, 6.85, "5b\n0.003", 8.05, 6.5, "84"),
+  seg(2.85, 4.05, 5.05, 4.25, "7c\n0.045", 3.9, 3.7, "13134313"),
+  crv(2.85, 4.9, 9.05, 5.85, "7b\n0.028", 6.4, 6.45, -0.18, "13134313"),
+  seg(2.85, 5.05, 6.15, 7.25, "7d\n0.093", 4.35, 5.85, "13134313"),
+  seg(2.85, 1.7, 5.05, 7.35, "4d\n-0.179", 3.4, 2.85, "1343"),
+  seg(2.85, 1.35, 5.05, 3.7, "4c\n0.160", 3.85, 1.95, "1343"),
+  seg(7.55, 7.55, 9.05, 6.65, "3b\n0.214", 8.15, 7.45, "44"),
+  seg(7.55, 5.15, 9.05, 5.7, "2b\n0.056", 8.2, 5.05, "13"),
+  seg(11.65, 6.2, 13.15, 6.35, "1a\n-0.233", 12.35, 6.65, "solid"),
+  crv(2.85, 10.12, 14.6, 7.55, "6a\n-0.299", 8.2, 10.6, -0.14, "2262"),
+  crv(2.85, 7.65, 13.15, 7.05, "5a\n0.000", 6.5, 9.75, -0.68, "84"),
+  crv(2.85, 3.45, 13.5, 4.65, "7a\n-0.056", 7.2, 2.2, 0.22, "13134313"),
+  crv(2.85, 0.95, 15.2, 4.65, "4a\n-0.106", 8.4, 0.35, 0.12, "1343"),
+  crv(7.55, 9.05, 14.0, 7.45, "3a\n-0.180", 10.8, 9.2, -0.1, "44"),
+  crv(7.55, 3.65, 13.15, 5.15, "2a\n0.171", 10.2, 3.15, 0.35, "13")
+)
+
+ah <- ggplot2::arrow(length = unit(0.14, "cm"), type = "closed")
+p <- ggplot() +
+  coord_cartesian(xlim = c(0, 16.1), ylim = c(0.05, 11.05), expand = FALSE) +
+  theme_void() +
+  theme(plot.margin = margin(2, 2, 2, 2))
+
+for (i in which(paths$kind == "seg")) {
+  d <- paths[i, ]
+  p <- p + geom_segment(
+    data = d, aes(x = x, y = y, xend = xend, yend = yend),
+    linetype = d$lty, arrow = ah, linewidth = 0.45, color = "black"
+  )
+}
+for (i in which(paths$kind == "crv")) {
+  d <- paths[i, ]
+  p <- p + geom_curve(
+    data = d, aes(x = x, y = y, xend = xend, yend = yend),
+    curvature = d$curv, linetype = d$lty,
+    arrow = ah, linewidth = 0.45, color = "black"
+  )
+}
+
+p <- p +
+  geom_segment(aes(x = 2.85, y = 9.55, xend = 8.15, yend = 9.4),
+               linetype = "2262", linewidth = 0.45) +
+  geom_segment(aes(x = 8.15, y = 9.4, xend = 10.35, yend = 7.25),
+               linetype = "2262", arrow = ah, linewidth = 0.45) +
+  geom_segment(aes(x = 2.85, y = 2.35, xend = 8.05, yend = 2.35),
+               linetype = "1343", linewidth = 0.45) +
+  geom_segment(aes(x = 8.05, y = 2.35, xend = 9.7, yend = 5.15),
+               linetype = "1343", arrow = ah, linewidth = 0.45)
+
+path_labs <- rbind(
+  paths[, c("lx", "ly", "lab")],
+  data.frame(lx = 4.5, ly = 9.8, lab = "6b\n0.004"),
+  data.frame(lx = 5.3, ly = 2.55, lab = "4b\n-0.026")
+)
+
+p <- p +
+  geom_label(
+    data = path_labs, aes(x = lx, y = ly, label = lab),
+    size = 2.15, linewidth = 0, label.padding = unit(0.05, "lines"),
+    fill = "white", lineheight = 0.85
+  ) +
+  geom_rect(
+    data = boxes,
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax, linetype = lty, linewidth = lwd),
+    fill = "white", color = "black", show.legend = FALSE
+  ) +
+  geom_text(data = boxes, aes(x = cx, y = cy, label = label), size = 2.7, lineheight = 0.92) +
+  scale_linetype_identity() +
+  scale_linewidth_identity()
+
+p
+```
+
+The four regressions below are the direct effects in @fig-decomp. The tables then split each bivariate association into direct, indirect, and spurious parts. Those associations are the Total column.
+
+```{r decomp-fit, tidy=FALSE}
+path_vars <- c(
+  "trynewjb_3cat", "satjob_3cat", "jobfind_3cat", "joblose_3cat",
+  "is_2022", "female", "is_white", "educ"
+)
+path_std <- scale_keep_binary(gss_mod[, path_vars])
+options(scipen = 12)
+
+# Mobility on the controls
+mod_mob <- lm(
+  jobfind_3cat ~ is_2022 + female + is_white + educ,
+  data = path_std
+)
+summary(mod_mob)
+
+# Security on the controls
+mod_sec <- lm(
+  joblose_3cat ~ is_2022 + female + is_white + educ,
+  data = path_std
+)
+summary(mod_sec)
+
+# Satisfaction on everything before it
+mod_sat <- lm(
+  satjob_3cat ~ jobfind_3cat + joblose_3cat +
+    is_2022 + female + is_white + educ,
+  data = path_std
+)
+summary(mod_sat)
+
+# Expected search on everything. Continuous predictors are standardized.
+# female, is_white, and is_2022 stay 0/1.
+mod_y <- lm(
+  trynewjb_3cat ~ satjob_3cat + jobfind_3cat + joblose_3cat +
+    is_2022 + female + is_white + educ,
+  data = path_std
+)
+summary(mod_y)
+```
+
+
+Each table below covers one outcome. The Path column names the arrow for that direct effect, using the labels in the diagram. The Calculation column shows the multiplication behind each indirect route, so (0.214)(-0.233) is the path from security to satisfaction multiplied by the path from satisfaction to search. Indirect is 0 when no other variable sits between the predictor and the outcome. For year, sex, and race (coded 0/1), the Total is the gap between the two groups, in standard deviations of the outcome. For the other predictors, it is the Pearson correlation.
+
+
+```{r decomp-tables, tidy=FALSE}
+b3 <- function(model, term) round(unname(coef(model)[[term]]), 3)
+# Bivariate slope in the regression metric. For two standardized variables this
+# equals the Pearson correlation. For a 0/1 predictor it is the group gap.
+r3 <- function(y, x) {
+  round(unname(coef(lm(path_std[[y]] ~ path_std[[x]]))[[2]]), 3)
+}
+cell <- function(x) fmt_num(ifelse(abs(x) < 5e-4, 0, x))
+
+path_line <- function(ids, xs) {
+  val <- round(prod(xs), 3)
+  paste0(
+    paste(ids, collapse = " \u00d7 "), ": (",
+    paste(cell(xs), collapse = ")("), ") = ", cell(val)
+  )
+}
+
+indirect_of <- function(paths) {
+  if (length(paths) == 0) {
+    return(list(value = 0, text = "n/a"))
+  }
+  vals <- vapply(paths, function(p) round(prod(p$xs), 3), numeric(1))
+  value <- round(sum(vals), 3)
+  text <- paste(vapply(paths, function(p) path_line(p$ids, p$xs), character(1)), collapse = "; ")
+  if (length(paths) > 1) {
+    text <- paste0(text, "; sum = ", cell(value))
+  }
+  list(value = value, text = text)
+}
+
+decomp_row <- function(label, path_id, total, direct, paths) {
+  ind <- indirect_of(paths)
+  spurious <- round(total - direct - ind$value, 3)
+  data.frame(
+    Variable = label,
+    Path = path_id,
+    Total = cell(total),
+    Direct = cell(direct),
+    Indirect = cell(ind$value),
+    `Calculation of indirect effect` = ind$text,
+    Spurious = cell(spurious),
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+}
+
+# Number on the diagram: 6 race, 7 education, 4 year, 5 sex.
+# Letter for the target: c mobility, d security, b satisfaction, a search.
+controls <- list(
+  list("Race (is_white)", "is_white", "6"),
+  list("Education", "educ", "7"),
+  list("Year (is_2022)", "is_2022", "4"),
+  list("Sex (female)", "female", "5")
+)
+via <- function(ids, xs) list(ids = ids, xs = xs)
+
+tab_mob <- do.call(rbind, lapply(controls, function(v) {
+  decomp_row(
+    v[[1]], paste0(v[[3]], "c"),
+    r3("jobfind_3cat", v[[2]]), b3(mod_mob, v[[2]]), list()
+  )
+}))
+tab_sec <- do.call(rbind, lapply(controls, function(v) {
+  decomp_row(
+    v[[1]], paste0(v[[3]], "d"),
+    r3("joblose_3cat", v[[2]]), b3(mod_sec, v[[2]]), list()
+  )
+}))
+
+# A control reaches satisfaction through mobility (c, then 2b) and security (d, then 3b).
+sat_control_paths <- function(v) {
+  n <- v[[3]]
+  x <- v[[2]]
+  list(
+    via(c(paste0(n, "c"), "2b"), c(b3(mod_mob, x), b3(mod_sat, "jobfind_3cat"))),
+    via(c(paste0(n, "d"), "3b"), c(b3(mod_sec, x), b3(mod_sat, "joblose_3cat")))
+  )
+}
+tab_sat <- rbind(
+  decomp_row("Security", "3b", r3("satjob_3cat", "joblose_3cat"), b3(mod_sat, "joblose_3cat"), list()),
+  decomp_row("Mobility", "2b", r3("satjob_3cat", "jobfind_3cat"), b3(mod_sat, "jobfind_3cat"), list()),
+  do.call(rbind, lapply(controls, function(v) {
+    decomp_row(v[[1]], paste0(v[[3]], "b"), r3("satjob_3cat", v[[2]]), b3(mod_sat, v[[2]]), sat_control_paths(v))
+  }))
+)
+
+# A control reaches expected search on five routes.
+search_control_paths <- function(v) {
+  n <- v[[3]]
+  x <- v[[2]]
+  list(
+    via(c(paste0(n, "c"), "2a"), c(b3(mod_mob, x), b3(mod_y, "jobfind_3cat"))),
+    via(c(paste0(n, "d"), "3a"), c(b3(mod_sec, x), b3(mod_y, "joblose_3cat"))),
+    via(c(paste0(n, "b"), "1a"), c(b3(mod_sat, x), b3(mod_y, "satjob_3cat"))),
+    via(
+      c(paste0(n, "c"), "2b", "1a"),
+      c(b3(mod_mob, x), b3(mod_sat, "jobfind_3cat"), b3(mod_y, "satjob_3cat"))
+    ),
+    via(
+      c(paste0(n, "d"), "3b", "1a"),
+      c(b3(mod_sec, x), b3(mod_sat, "joblose_3cat"), b3(mod_y, "satjob_3cat"))
+    )
+  )
+}
+tab_y <- rbind(
+  decomp_row(
+    "Satisfaction", "1a", r3("trynewjb_3cat", "satjob_3cat"),
+    b3(mod_y, "satjob_3cat"), list()
+  ),
+  decomp_row(
+    "Mobility", "2a", r3("trynewjb_3cat", "jobfind_3cat"),
+    b3(mod_y, "jobfind_3cat"),
+    list(via(c("2b", "1a"), c(b3(mod_sat, "jobfind_3cat"), b3(mod_y, "satjob_3cat"))))
+  ),
+  decomp_row(
+    "Security", "3a", r3("trynewjb_3cat", "joblose_3cat"),
+    b3(mod_y, "joblose_3cat"),
+    list(via(c("3b", "1a"), c(b3(mod_sat, "joblose_3cat"), b3(mod_y, "satjob_3cat"))))
+  ),
+  do.call(rbind, lapply(controls, function(v) {
+    decomp_row(
+      v[[1]], paste0(v[[3]], "a"),
+      r3("trynewjb_3cat", v[[2]]),
+      b3(mod_y, v[[2]]), search_control_paths(v)
+    )
+  }))
+)
+
+knitr::kable(tab_mob, align = "l", caption = "Decomposition of effects on mobility (jobfind)")
+knitr::kable(tab_sec, align = "l", caption = "Decomposition of effects on security (joblose)")
+knitr::kable(tab_sat, align = "l", caption = "Decomposition of effects on satisfaction (satjob)")
+knitr::kable(tab_y, align = "l", caption = "Decomposition of effects on expected search (trynewjb)")
+```
+
+
+
+Satisfaction, security, and mobility each keep a sizable direct effect on expected search, but each differs from its raw correlation for a different reason. Among the controls, race stands out. Year matters once the attitudes are held constant.
+
+**Satisfaction: the raw correlation overstates it slightly.** Total -0.262 = direct -0.233 + indirect 0.000 + spurious -0.029. Security and mobility both correlate with satisfaction and both affect search, so leaving them out makes satisfaction look a little stronger than it is. Security accounts for most of the 0.03 gap (about 0.04). Satisfaction is last in the chain, so it has no indirect path to search.
+
+**Security: it matters more than its direct effect shows.** Total -0.216 = direct -0.180 + indirect -0.050 + spurious +0.014. Higher security goes with higher satisfaction (+0.214), and higher satisfaction goes with less search (-0.233), so (0.214)(-0.233) = -0.050. About a fifth of security's combined effect (-0.230) therefore passes through satisfaction.
+
+**Mobility: it looks weaker than it is.** Total +0.117 = direct +0.171 + indirect -0.013 + spurious -0.041. Mobility goes with slightly higher satisfaction, which lowers search (the indirect part), and it correlates with security, which also lowers search (the spurious part). Holding those constant, mobility's direct effect is larger than its raw correlation.
+
+**Race: a large gap that these attitudes mostly do not explain.** Total -0.360 = direct -0.299 + indirect -0.037 + spurious -0.024. White respondents score 0.360 standard deviations lower on expected search than non-white respondents. Most of the indirect part runs through security: white respondents report higher security (+0.114, p = .016), which lowers search. The mobility difference (-0.059) is not statistically significant (p = .21).
+
+**Survey year: indirect paths hide a larger direct effect.** Total -0.053 = direct -0.106 + indirect +0.072 + spurious -0.019. 2022 respondents report lower security (-0.179), which raises search by 0.032, and higher mobility (+0.160), which raises it by 0.027. These increases offset part of a larger direct decline, so the raw gap (-0.053) is about half the direct difference (-0.106). The wave comparison is clear only once the attitudes are held constant.
+
+**Education: small, with offsetting paths.** Total -0.099 = direct -0.056 + indirect -0.022 + spurious -0.021. More educated respondents report more security (+0.093), which lowers search by 0.017, partly offset by higher mobility (+0.045), which raises it by 0.008. The satisfaction routes add about -0.013.
+
+**Sex: no association.** Total -0.004 = direct 0.000 + indirect -0.003 + spurious -0.001.
+
+### Conclusion of the decomposition
+
+1. **Satisfaction is the strongest single signal** (direct effect -0.233), but its raw correlation (-0.262) overstates its unique contribution by about 0.03, mostly because of security.
+2. **Security and mobility matter about as much as satisfaction** (direct effects -0.180 and +0.171). A one-standard-deviation rise in perceived security goes with about a fifth of a standard deviation less search, and a similar rise in mobility goes with a similar increase. A satisfaction-only indicator captures mainly the satisfaction route and misses much of the labor-market signal.
+3. **Among the controls, race has the largest effect, and year's effect is hidden.** The race gap is mostly direct. The 2022 difference appears only once the attitudes are held constant. Sex has no association.
+
+These results should be read with caution. Model 1 explains about 15 percent of the variation in expected search, so most differences between people are not explained by these variables. The data are cross-sectional, the outcome is intended search and not actual departures, and the causal order is an assumption. The estimates are therefore associations. The practical value is in identifying which signals to monitor alongside satisfaction, not in predicting an individual's behavior.
